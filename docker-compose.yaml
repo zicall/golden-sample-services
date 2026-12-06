@@ -1,0 +1,440 @@
+name: backbase-golden-sample
+
+# ==============================================================================
+# Reusable Extension Anchors (DRY configuration, security, logging, limits)
+# ==============================================================================
+
+x-logging: &default-logging
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "3"
+
+x-default-service: &default-service
+  restart: unless-stopped
+  init: true
+  stop_grace_period: 30s
+  logging: *default-logging
+
+x-app-healthcheck: &app-healthcheck
+  test: ["CMD", "curl", "-fsS", "http://localhost:8080/actuator/health"]
+  interval: 15s
+  timeout: 5s
+  retries: 10
+  start_period: 35s
+
+x-app-service: &app-service
+  <<: *default-service
+  security_opt:
+    - no-new-privileges:true
+  healthcheck: *app-healthcheck
+  deploy:
+    resources:
+      limits:
+        cpus: "${APP_CPU_LIMIT:-1.0}"
+        memory: "${APP_MEM_LIMIT:-512m}"
+      reservations:
+        memory: "${APP_MEM_RESERVATION:-256m}"
+
+# All env vars use POSIX UPPER_SNAKE_CASE for Spring Boot relaxed binding
+# (avoids shell/dash stripping dotted keys).
+x-common-env: &common-env
+  SERVER_PORT: 8080
+  SPRING_MAIN_BANNER_MODE: "off"
+  JAVA_TOOL_OPTIONS: "${JAVA_TOOL_OPTIONS:--XX:+UseContainerSupport -XX:MaxRAMPercentage=75.0 -Djava.security.egd=file:/dev/./urandom}"
+  SIG_SECRET_KEY: "${SIG_SECRET_KEY:-JWTSecretKeyDontUseInProduction!}"
+  EXTERNAL_SIG_SECRET_KEY: "${EXTERNAL_SIG_SECRET_KEY:-JWTSecretKeyDontUseInProduction!}"
+  EXTERNAL_ENC_SECRET_KEY: "${EXTERNAL_ENC_SECRET_KEY:-JWTEncKeyDontUseInProduction666!}"
+  EUREKA_CLIENT_ENABLED: "${EUREKA_ENABLED:-false}"
+  EUREKA_CLIENT_SERVICEURL_DEFAULTZONE: "http://registry:8080/eureka"
+  EUREKA_INSTANCE_NON_SECURE_PORT: 8080
+  EUREKA_INSTANCE_PREFER_IP_ADDRESS: "false"
+  BACKBASE_SECURITY_HTTP_PUBLIC_PATHS_CONFIGURER_ENABLED: "true"
+  BACKBASE_SECURITY_PUBLIC_PATHS: "${PUBLIC_PATHS:-/**}"
+  MANAGEMENT_ENDPOINTS_WEB_EXPOSURE_INCLUDE: "info,health,beans,bindings,gateway,prometheus"
+  MANAGEMENT_ENDPOINT_METRICS_ENABLED: "true"
+  MANAGEMENT_ENDPOINT_ENV_ENABLED: "true"
+  MANAGEMENT_ENDPOINT_PROMETHEUS_ENABLED: "true"
+  MANAGEMENT_PROMETHEUS_METRICS_EXPORT_ENABLED: "true"
+  MANAGEMENT_METRICS_EXPORT_PROMETHEUS_ENABLED: "true"
+  # Spring Boot 3 Micrometer tracing
+  MANAGEMENT_ZIPKIN_TRACING_ENDPOINT: "http://zipkin:9411/api/v2/spans"
+  MANAGEMENT_TRACING_SAMPLING_PROBABILITY: "${TRACING_SAMPLING_PROBABILITY:-1.0}"
+  # Legacy Spring Cloud Sleuth (for Backbase IPS platform containers)
+  SPRING_ZIPKIN_ENABLED: "true"
+  SPRING_ZIPKIN_BASEURL: "http://zipkin:9411"
+  SPRING_SLEUTH_SAMPLER_PROBABILITY: "${TRACING_SAMPLING_PROBABILITY:-1.0}"
+
+x-database-env: &database-env
+  SPRING_LIQUIBASE_ENABLED: "true"
+  SPRING_LIQUIBASE_CHANGE_LOG: "classpath:/db/changelog/db.changelog-persistence.xml"
+  SPRING_JPA_HIBERNATE_DDL_AUTO: "none"
+  SPRING_DATASOURCE_DRIVER_CLASS_NAME: "com.mysql.cj.jdbc.Driver"
+  SPRING_JPA_DATABASE_PLATFORM: "org.hibernate.dialect.MySQLDialect"
+  SPRING_JPA_PROPERTIES_HIBERNATE_DIALECT: "org.hibernate.dialect.MySQLDialect"
+
+x-broker-env: &broker-env
+  SPRING_ACTIVEMQ_BROKER_URL: "tcp://message-broker:61616"
+  SPRING_ACTIVEMQ_USER: "${ACTIVEMQ_USER:-admin}"
+  SPRING_ACTIVEMQ_PASSWORD: "${ACTIVEMQ_PASSWORD:-admin}"
+
+# ==============================================================================
+# Services
+# ==============================================================================
+
+services:
+
+  # ----------------------------------------------------------------------------
+  # Data & Messaging Infrastructure (default profile)
+  # ----------------------------------------------------------------------------
+
+  mysql:
+    <<: *default-service
+    image: "${MYSQL_IMAGE:-mysql:8.0.36}"
+    command: >-
+      --max-allowed-packet=512M
+      --performance-schema=FALSE
+      --transaction-isolation=READ-COMMITTED
+      --character-set-server=utf8mb4
+      --collation-server=utf8mb4_unicode_ci
+      --max-connections=500
+    environment:
+      MYSQL_ROOT_PASSWORD: "${MYSQL_ROOT_PASSWORD:-backbase}"
+    ports:
+      - "${BIND_ADDR:-127.0.0.1}:${MYSQL_PORT:-3306}:3306"
+    volumes:
+      - mysql-data:/var/lib/mysql
+      - ./config/database/init.sql:/docker-entrypoint-initdb.d/init.sql:ro
+    healthcheck:
+      test: ["CMD-SHELL", "mysqladmin ping -h localhost -uroot -p$$MYSQL_ROOT_PASSWORD"]
+      interval: 10s
+      timeout: 5s
+      retries: 15
+      start_period: 25s
+    deploy:
+      resources:
+        limits:
+          memory: "${MYSQL_MEM_LIMIT:-512m}"
+    networks:
+      - data-net
+
+  message-broker:
+    <<: *default-service
+    image: "${ACTIVEMQ_IMAGE:-apache/activemq-classic:5.18.6}"
+    ports:
+      - "${BIND_ADDR:-127.0.0.1}:${ACTIVEMQ_OPENWIRE_PORT:-61616}:61616"
+      - "${BIND_ADDR:-127.0.0.1}:${ACTIVEMQ_CONSOLE_PORT:-8161}:8161"
+    healthcheck:
+      test: ["CMD-SHELL", "bash -c 'exec 3<>/dev/tcp/127.0.0.1/61616'"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 20s
+    deploy:
+      resources:
+        limits:
+          memory: "${ACTIVEMQ_MEM_LIMIT:-384m}"
+    networks:
+      - data-net
+
+  # ----------------------------------------------------------------------------
+  # Locally Built Microservices (default profile)
+  # Build JARs first: ./mvnw clean package -DskipTests
+  # ----------------------------------------------------------------------------
+
+  config-server:
+    <<: *app-service
+    image: "backbase-golden-sample/config-server:${ARTIFACT_VERSION:-3.0.0-SNAPSHOT}"
+    build:
+      context: ./config-server
+      dockerfile: Dockerfile
+      args:
+        IMAGE_VERSION: "${ARTIFACT_VERSION:-3.0.0-SNAPSHOT}"
+    ports:
+      - "${BIND_ADDR:-127.0.0.1}:${CONFIG_SERVER_PORT:-8888}:8888"
+    environment:
+      CONFIG_REPO_PATH: "file:/config-repo"
+      SPRING_SECURITY_USER_NAME: "${CONFIG_SERVER_USER:-dev-usr}"
+      SPRING_SECURITY_USER_PASSWORD: "${CONFIG_SERVER_PASSWORD:-dev-pwd}"
+    volumes:
+      - ./config/repo:/config-repo:ro
+    healthcheck:
+      test: ["CMD-SHELL", "curl -fsS -u \"$${SPRING_SECURITY_USER_NAME}:$${SPRING_SECURITY_USER_PASSWORD}\" http://localhost:8888/actuator/health"]
+      interval: 15s
+      timeout: 5s
+      retries: 10
+      start_period: 25s
+    networks:
+      - app-net
+
+  product:
+    <<: *app-service
+    image: "backbase-golden-sample/product:${ARTIFACT_VERSION:-3.0.0-SNAPSHOT}"
+    build:
+      context: ./services
+      dockerfile: Dockerfile
+      args:
+        SERVICE_NAME: product
+        ARTIFACT_VERSION: "${ARTIFACT_VERSION:-3.0.0-SNAPSHOT}"
+    ports:
+      - "${BIND_ADDR:-127.0.0.1}:${PRODUCT_PORT:-9915}:8080"
+    environment:
+      <<: [*common-env, *database-env, *broker-env]
+      SPRING_DATASOURCE_URL: "jdbc:mysql://mysql:3306/product?cacheServerConfiguration=true&useSSL=false&allowPublicKeyRetrieval=true&serverTimezone=UTC"
+      SPRING_DATASOURCE_USERNAME: "${PRODUCT_DB_USER:-product_user}"
+      SPRING_DATASOURCE_PASSWORD: "${PRODUCT_DB_PASSWORD:-product_user}"
+      DB_HOST: "mysql"
+      SPRING_PROFILES_ACTIVE: "${COMPOSE_APP_PROFILE:-}"
+    depends_on:
+      mysql:
+        condition: service_healthy
+      message-broker:
+        condition: service_healthy
+    networks:
+      - app-net
+      - data-net
+
+  review:
+    <<: *app-service
+    image: "backbase-golden-sample/review:${ARTIFACT_VERSION:-3.0.0-SNAPSHOT}"
+    build:
+      context: ./services
+      dockerfile: Dockerfile
+      args:
+        SERVICE_NAME: review
+        ARTIFACT_VERSION: "${ARTIFACT_VERSION:-3.0.0-SNAPSHOT}"
+    ports:
+      - "${BIND_ADDR:-127.0.0.1}:${REVIEW_PORT:-9916}:8080"
+    environment:
+      <<: [*common-env, *database-env, *broker-env]
+      SPRING_DATASOURCE_URL: "jdbc:mysql://mysql:3306/review?cacheServerConfiguration=true&useSSL=false&allowPublicKeyRetrieval=true&serverTimezone=UTC"
+      SPRING_DATASOURCE_USERNAME: "${REVIEW_DB_USER:-review_user}"
+      SPRING_DATASOURCE_PASSWORD: "${REVIEW_DB_PASSWORD:-review_user}"
+      DB_HOST: "mysql"
+      SPRING_PROFILES_ACTIVE: "${COMPOSE_APP_PROFILE:-}"
+    depends_on:
+      mysql:
+        condition: service_healthy
+      message-broker:
+        condition: service_healthy
+    networks:
+      - app-net
+      - data-net
+
+  store:
+    <<: *app-service
+    image: "backbase-golden-sample/store:${ARTIFACT_VERSION:-3.0.0-SNAPSHOT}"
+    build:
+      context: ./services
+      dockerfile: Dockerfile
+      args:
+        SERVICE_NAME: store
+        ARTIFACT_VERSION: "${ARTIFACT_VERSION:-3.0.0-SNAPSHOT}"
+    ports:
+      - "${BIND_ADDR:-127.0.0.1}:${STORE_PORT:-9917}:8080"
+    environment:
+      <<: [*common-env, *broker-env]
+      BACKBASE_PRODUCT_SERVICE_SERVICE_ID: "product"
+      BACKBASE_PRODUCT_SERVICE_SERVICE_PORT: 8080
+      BACKBASE_REVIEW_SERVICE_SERVICE_ID: "review"
+      BACKBASE_REVIEW_SERVICE_SERVICE_PORT: 8080
+      SPRING_PROFILES_ACTIVE: "${COMPOSE_APP_PROFILE:-}"
+      LOGGING_LEVEL_COM_BACKBASE_BUILDINGBLOCKS_COMMUNICATION_HTTP_INTERSERVICELOGGER: "${INTER_SERVICE_LOG_LEVEL:-INFO}"
+    depends_on:
+      product:
+        condition: service_healthy
+      review:
+        condition: service_healthy
+      message-broker:
+        condition: service_healthy
+    networks:
+      - app-net
+      - data-net
+
+  # ----------------------------------------------------------------------------
+  # Backbase Platform Stack (optional — requires repo.backbase.com login)
+  # Start: EUREKA_ENABLED=true docker compose --profile platform up --build
+  # ----------------------------------------------------------------------------
+
+  registry:
+    <<: *default-service
+    image: "repo.backbase.com/backbase-docker-releases/registry:${BACKBASE_IPS_VERSION:-IPS-1.12.6.1}"
+    profiles: ["platform"]
+    ports:
+      - "${BIND_ADDR:-127.0.0.1}:${REGISTRY_PORT:-8761}:8080"
+    networks:
+      - app-net
+
+  token-converter:
+    <<: *default-service
+    image: "repo.backbase.com/backbase-docker-releases/bb-authentication-token-converter-service:${BACKBASE_IPS_VERSION:-IPS-1.12.6.1}"
+    profiles: ["platform"]
+    ports:
+      - "${BIND_ADDR:-127.0.0.1}:${TOKEN_CONVERTER_PORT:-7779}:8080"
+    environment:
+      <<: *common-env
+      EUREKA_CLIENT_ENABLED: "true"
+    depends_on:
+      - registry
+    networks:
+      - app-net
+
+  auth:
+    <<: *default-service
+    image: "repo.backbase.com/backbase-docker-releases/authentication-dev:${BACKBASE_IPS_VERSION:-IPS-1.12.6.1}-no-production"
+    profiles: ["platform"]
+    ports:
+      - "${BIND_ADDR:-127.0.0.1}:${AUTH_PORT:-7778}:8080"
+    environment:
+      <<: [*common-env, *broker-env]
+      EUREKA_CLIENT_ENABLED: "true"
+      AUTHENTICATION_USERS_RESOURCE: "file:/etc/auth/backbase_users.json"
+    volumes:
+      - ./config/auth/backbase_users.json:/etc/auth/backbase_users.json:ro
+    depends_on:
+      registry:
+        condition: service_started
+      message-broker:
+        condition: service_healthy
+    networks:
+      - app-net
+      - data-net
+
+  edge:
+    <<: *default-service
+    image: "repo.backbase.com/backbase-docker-releases/edge:${BACKBASE_IPS_VERSION:-IPS-1.12.6.1}"
+    profiles: ["platform"]
+    ports:
+      - "${BIND_ADDR:-127.0.0.1}:${EDGE_PORT:-8080}:8080"
+    environment:
+      <<: *common-env
+      EUREKA_CLIENT_ENABLED: "true"
+      GATEWAY_ACTUATOR_USER: "${GATEWAY_ACTUATOR_USER:-admin}"
+      GATEWAY_ACTUATOR_PASSWORD: "${GATEWAY_ACTUATOR_PASSWORD:-admin}"
+    depends_on:
+      - registry
+      - token-converter
+    networks:
+      - app-net
+
+  # ----------------------------------------------------------------------------
+  # Observability & API Docs Stack (optional)
+  # Start: docker compose --profile observability up --build
+  # ----------------------------------------------------------------------------
+
+  prom:
+    <<: *default-service
+    image: "${PROMETHEUS_IMAGE:-prom/prometheus:v2.55.1}"
+    profiles: ["observability"]
+    command:
+      - "--config.file=/etc/prometheus/prometheus.yml"
+      - "--storage.tsdb.path=/prometheus"
+      - "--storage.tsdb.retention.time=7d"
+    ports:
+      - "${BIND_ADDR:-127.0.0.1}:${PROMETHEUS_PORT:-9090}:9090"
+    volumes:
+      - ./config/performance/prometheus/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - prometheus-data:/prometheus
+    healthcheck:
+      test: ["CMD", "wget", "-q", "--spider", "http://localhost:9090/-/ready"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+    deploy:
+      resources:
+        limits:
+          memory: "256m"
+    networks:
+      - app-net
+
+  node-exporter:
+    <<: *default-service
+    image: "${NODE_EXPORTER_IMAGE:-prom/node-exporter:v1.8.2}"
+    profiles: ["observability"]
+    ports:
+      - "${BIND_ADDR:-127.0.0.1}:${NODE_EXPORTER_PORT:-9100}:9100"
+    deploy:
+      resources:
+        limits:
+          memory: "64m"
+    networks:
+      - app-net
+
+  grafana:
+    <<: *default-service
+    image: "${GRAFANA_IMAGE:-grafana/grafana:11.3.0}"
+    profiles: ["observability"]
+    ports:
+      - "${BIND_ADDR:-127.0.0.1}:${GRAFANA_PORT:-3000}:3000"
+    volumes:
+      - grafana-storage:/var/lib/grafana
+      - ./config/performance/grafana-provisioning/:/etc/grafana/provisioning:ro
+    environment:
+      GF_SECURITY_ADMIN_USER: "${GRAFANA_ADMIN_USER:-admin}"
+      GF_SECURITY_ADMIN_PASSWORD: "${GRAFANA_ADMIN_PASSWORD:-backbase}"
+    depends_on:
+      prom:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "wget", "-q", "--spider", "http://localhost:3000/api/health"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+    deploy:
+      resources:
+        limits:
+          memory: "256m"
+    networks:
+      - app-net
+
+  zipkin:
+    <<: *default-service
+    image: "${ZIPKIN_IMAGE:-openzipkin/zipkin:3.4.2}"
+    profiles: ["observability"]
+    environment:
+      STORAGE_TYPE: "mem"
+    ports:
+      - "${BIND_ADDR:-127.0.0.1}:${ZIPKIN_PORT:-9411}:9411"
+    healthcheck:
+      test: ["CMD", "wget", "-q", "--spider", "http://localhost:9411/health"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+    deploy:
+      resources:
+        limits:
+          memory: "256m"
+    networks:
+      - app-net
+
+  swaggerui:
+    <<: *default-service
+    image: "${SWAGGER_UI_IMAGE:-swaggerapi/swagger-ui:v5.17.14}"
+    profiles: ["observability"]
+    environment:
+      SWAGGER_JSON: "/specs/openapi-v2.yaml"
+    ports:
+      - "${BIND_ADDR:-127.0.0.1}:${SWAGGER_UI_PORT:-8085}:8080"
+    volumes:
+      - ./api/review-service-api/src/main/resources:/specs:ro
+    deploy:
+      resources:
+        limits:
+          memory: "128m"
+    networks:
+      - app-net
+
+# ==============================================================================
+# Segmented Networks & Persistent Volumes
+# ==============================================================================
+
+networks:
+  app-net:
+    driver: bridge
+  data-net:
+    driver: bridge
+
+volumes:
+  mysql-data:
+  prometheus-data:
+  grafana-storage:

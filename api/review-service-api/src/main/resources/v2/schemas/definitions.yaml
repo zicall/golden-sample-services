@@ -1,0 +1,65 @@
+components:
+  schemas:
+    Review:
+      type: object
+      properties:
+        reviewId:
+          type: integer
+          format: int64
+        productId:
+          type: integer
+          format: int64
+        author:
+          type: string
+          minLength: 6
+          maxLength: 50
+        content:
+          type: string
+        subject:
+          type: string
+        stars:
+          type: integer
+          format: int32
+          min: 0
+          max: 5
+        additions:
+          $ref: '#/components/schemas/Additions'
+    ReviewList:
+      description: An array of reviews
+      type: array
+      items:
+        $ref: '#/components/schemas/Review'
+    ReviewId:
+      type: object
+      description: Object that defines an id attribute only.
+      properties:
+        id:
+          description: Internally used unique identification
+          type: integer
+          format: int64
+      required:
+        - id
+    Additions:
+      title: Additions
+      type: object
+      description: Additional properties
+      additionalProperties:
+        type: string
+
+  responses:
+    200ReviewList:
+      description: Reviews matching the search criteria
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ReviewList'
+          example:
+            $ref: ../examples/review-list.json
+    204ReviewId:
+      description: If the review has been created successfully
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ReviewId'
+          example:
+            $ref: ../examples/review-id.json

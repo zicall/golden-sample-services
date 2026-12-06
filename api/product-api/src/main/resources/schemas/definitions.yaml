@@ -1,0 +1,66 @@
+components:
+  schemas:
+    Product:
+      type: object
+      properties:
+        name:
+          type: string
+        productId:
+          type: integer
+          format: int64
+        weight:
+          type: integer
+          format: int32
+        createDate:
+          description: The date when the product was created
+          type: string
+          format: date
+        additions:
+          $ref: '#/components/schemas/Additions'
+    ProductList:
+      type: array
+      description: An array of products
+      items:
+        $ref: '#/components/schemas/Product'
+    ProductId:
+      type: object
+      description: Object that defines an id attribute only.
+      properties:
+        id:
+          description: Internally used unique identification
+          type: integer
+          format: int64
+      required:
+        - id
+    Additions:
+      title: Additions
+      type: object
+      description: Additional properties
+      additionalProperties:
+        type: string
+
+  responses:
+    200ProductId:
+      description: If the product has been created successfully
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ProductId'
+          example:
+            $ref: ../examples/create-product-response.json
+    200Product:
+      description: If the product is found successfully
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Product'
+          example:
+            $ref: ../examples/get-product-response.json
+    200ProductList:
+      description: Products matching the search criteria
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ProductList'
+          example:
+            $ref: ../examples/product-list.json

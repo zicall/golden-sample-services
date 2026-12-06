@@ -1,0 +1,58 @@
+# This workflow will build a Java project with Maven
+# For more information see: https://help.github.com/actions/language-and-framework-guides/building-and-testing-java-with-maven
+
+name: Java CI with Maven
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [ main ]
+  pull_request:
+    branches: [ main ]
+
+jobs:
+  maven-build-and-verify:
+    # This job runs on Linux
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+#      - name: Cache local Maven repository
+#        uses: actions/cache@v2
+#        with:
+#          path: ~/.m2/repository
+#          key: ${{ runner.os }}-maven-${{ hashFiles('**/pom.xml') }}
+#          restore-keys: |
+#            ${{ runner.os }}-maven-
+      - uses: actions/setup-java@v4
+        name: Set up JDK 21
+        with:
+          java-version: '21'
+          distribution: 'temurin'
+#      - name: Set up Apache Maven Central
+#        uses: actions/setup-java@v2
+#        with: # running setup-java again overwrites the settings.xml
+#          java-version: '17'
+#          distribution: 'adopt'
+      - uses: s4u/maven-settings-action@v2.4.1
+        name: Set settings.xml
+        with:
+          servers: |
+            [{
+                "id": "backbase",
+                "username": "${{ secrets.REPO_USERNAME }}",
+                "password": "${{ secrets.REPO_PASSWORD }}"
+            }]
+      - run: mvn --batch-mode --update-snapshots verify -Pdocker-image
+        name: Build and test project
+      - run: |
+          mkdir -p staging
+          cp services/product/target/*.jar staging/
+          cp services/review/target/*.jar staging/
+          cp services/store/target/*.jar staging/
+          cp config-server/target/*.jar staging/
+        name: Move and upload the jars
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Package
+          path: staging
+

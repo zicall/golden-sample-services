@@ -1,0 +1,115 @@
+# ==============================================================================
+# Maven & Build Outputs
+# ==============================================================================
+target/
+!**/src/main/**/target/
+!**/src/test/**/target/
+build/
+!**/src/main/**/build/
+!**/src/test/**/build/
+out/
+**/src/main/resources/lib/
+HELP.md
+
+pom.xml.tag
+pom.xml.releaseBackup
+pom.xml.versionsBackup
+pom.xml.next
+release.properties
+dependency-reduced-pom.xml
+buildNumber.properties
+.mvn/timing.properties
+!.mvn/wrapper/maven-wrapper.jar
+
+# ==============================================================================
+# Java & JVM
+# ==============================================================================
+*.class
+*.jar
+!.mvn/wrapper/maven-wrapper.jar
+!services/docs/database/schemaspy/*.jar
+*.war
+*.nar
+*.ear
+*.hprof
+*.heapdump
+hs_err_pid*
+replay_pid*
+.java-version
+
+# ==============================================================================
+# Node / Yarn / Frontend Maven Plugin (api/)
+# ==============================================================================
+node_modules/
+api/node/
+api/package-lock.json
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+
+# ==============================================================================
+# Docker, Secrets & Runtime Data
+# ==============================================================================
+.env
+.env.*
+!.env.example
+docker-compose.override.yml
+docker-compose.override.yaml
+**/activemq-data/
+*.log
+*.pid
+*.seed
+
+# ==============================================================================
+# IDEs & Editors
+# ==============================================================================
+### IntelliJ IDEA ###
+.idea/
+*.iml
+*.ipr
+*.iws
+
+### Eclipse / STS ###
+.apt_generated
+.classpath
+.factorypath
+.project
+.settings/
+.springBeans
+.sts4-cache
+.metadata
+
+### NetBeans ###
+/nbproject/private/
+/nbbuild/
+/dist/
+/nbdist/
+/.nb-gradle/
+
+### VS Code / Theia ###
+.vscode/*
+!.vscode/settings.json
+!.vscode/tasks.json
+!.vscode/launch.json
+!.vscode/extensions.json
+*.code-workspace
+.history/
+.theia/
+
+# ==============================================================================
+# Operating Systems
+# ==============================================================================
+### macOS ###
+.DS_Store
+.AppleDouble
+.LSOverride
+._*
+
+### Windows ###
+Thumbs.db
+Thumbs.db:encryptable
+ehthumbs.db
+Desktop.ini
+
+### Linux ###
+*~

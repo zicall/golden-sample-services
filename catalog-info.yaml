@@ -1,0 +1,26 @@
+apiVersion: backstage.io/v1alpha1
+kind: System
+metadata:
+  name: backbase-golden-sample
+  description: Reference Backbase Service SDK Spring Boot microservices system (product, review, store, and config-server) demonstrating cloud-native patterns and backend best practices.
+  annotations:
+    backbase/public: "true"
+    github.com/project-slug: Backbase/golden-sample-services
+    backbase/docs-link: https://community.backbase.com/documentation/ServiceSDK/latest/index
+  tags:
+    - java
+    - spring-boot
+    - spring-cloud
+    - microservices
+    - backbase-service-sdk
+    - openapi
+  links:
+    - url: https://github.com/Backbase/golden-sample-services
+      title: Repository
+      icon: code
+    - url: https://community.backbase.com/documentation/ServiceSDK/latest/index
+      title: Backbase Service SDK Documentation
+      icon: help
+spec:
+  owner: backbase-backend-guild
+  domain: golden-sample

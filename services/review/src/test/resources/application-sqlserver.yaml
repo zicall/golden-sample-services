@@ -1,0 +1,3 @@
+spring:
+  datasource:
+    url: jdbc:tc:customsqlserver://localhost;instance=SQLEXPRESS;databaseName=databasename

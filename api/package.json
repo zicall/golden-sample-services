@@ -1,0 +1,12 @@
+{
+  "name": "backbase-golden-sample-api",
+  "license": "UNLICENSED",
+  "private": true,
+  "scripts": {
+    "prism-static": "prism mock $BASE_PATH/${SPEC_NAME}",
+    "prism-dynamic": "prism mock -d $BASE_PATH/${SPEC_NAME}"
+  },
+  "dependencies": {
+    "@stoplight/prism-cli": "4.0.1"
+  }
+}

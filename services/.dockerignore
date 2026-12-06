@@ -1,0 +1,8 @@
+# Ignore everything by default, then allow only executable Spring Boot fat JARs
+*
+!product/target/product-*.jar
+!review/target/review-*.jar
+!store/target/store-*.jar
+*-classes.jar
+*-sources.jar
+*-javadoc.jar

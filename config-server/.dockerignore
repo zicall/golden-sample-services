@@ -1,0 +1,5 @@
+*
+!target/config-server-*.jar
+*-classes.jar
+*-sources.jar
+*-javadoc.jar
